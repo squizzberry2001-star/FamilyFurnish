@@ -1,8 +1,8 @@
 /**
- * FamilyFurnish Studio — Cloudflare Worker Edge Gateway (D1 Database + Workers AI FLUX.1 3D Renderer)
- * Bound directly to:
- *  - D1: family-furnish (ea3c0586-af7c-4490-b8e2-9bb82f100ea5)
- *  - AI: Cloudflare Workers AI (@cf/black-forest-labs/flux-1-schnell)
+ * FamilyFurnish Studio — Cloudflare Worker Edge Gateway
+ *  - D1 Database: family-furnish (ea3c0586-af7c-4490-b8e2-9bb82f100ea5)
+ *  - Workers AI Stage 1: @cf/meta/llama-3.1-8b-instruct-fp8 (ID->EN Architectural Prompt Architect)
+ *  - Workers AI Stage 2: @cf/black-forest-labs/flux-2-dev (supports 3D reference image) + flux-1-schnell (8 steps)
  */
 
 interface Env {
@@ -19,6 +19,10 @@ interface QueryPayload {
 
 interface AiRenderPayload {
   prompt?: string;
+  specsSummary?: string;
+  customNotes?: string;
+  referenceImageBase64?: string;
+  useReference?: boolean;
   steps?: number;
 }
 
@@ -27,6 +31,28 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization",
 };
+
+const ARCHITECT_SYSTEM_PROMPT = `You are a senior architectural interior 3D visualization prompt engineer specializing in bespoke custom furniture.
+Your job is to combine structured furniture dimensions/specs and the client's custom instructions (which may be in Indonesian or English) into ONE crisp, vivid, photorealistic English image generation prompt (90 to 135 words).
+
+STRICT RULES:
+1. TRANSLATE every Indonesian word or phrase in customNotes accurately into precise English carpentry and interior design terminology (e.g., kompor tanam = built-in flush gas hob, kisi-kisi = vertical fluted wood slats, pintu geser = sliding doors, cermin = mirror, rak sepatu = shoe rack, ambalan = floating shelves, kulkas = refrigerator, jendela = sunlit window, marmer = marble, putih doff = matte white, kayu oak = natural oak wood, bentuk L = L-shaped layout).
+2. CLIENT CUSTOM INSTRUCTIONS ALWAYS TAKE TOP PRIORITY: Put every single element requested in customNotes FIRST in the opening two sentences. If customNotes changes or contradicts any default spec (shape, color, doors, drawers, placement, room elements, appliances, decor), OBEY customNotes and REMOVE the contradicting default detail.
+3. Translate exact dimensions (Length x Height x Depth cm) into clear visual proportions (e.g. wide sleek cabinet, tall floor-to-ceiling wardrobe).
+4. End with photorealistic Corona/V-Ray architectural photography cues, realistic wood/matte textures, clean joinery, natural lighting, no text, no watermarks, no dimensions drawn on image.
+5. Output ONLY the final English prompt paragraph — no quotes, no preamble, no bullet points.`;
+
+function base64ToBlob(dataUrlOrB64: string): Blob {
+  const match = dataUrlOrB64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  const mime = match ? match[1] : "image/jpeg";
+  const b64 = match ? match[2] : dataUrlOrB64;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -41,7 +67,8 @@ export default {
           ok: true,
           service: "familyfurnish-d1-proxy",
           database: "family-furnish",
-          aiModel: "@cf/black-forest-labs/flux-1-schnell",
+          aiPromptModel: "@cf/meta/llama-3.1-8b-instruct-fp8",
+          aiImageModels: ["@cf/black-forest-labs/flux-2-dev", "@cf/black-forest-labs/flux-1-schnell"],
         },
         { headers: corsHeaders }
       );
@@ -64,21 +91,101 @@ export default {
       );
     }
 
-    // Route 1: Cloudflare Workers AI Photorealistic 3D Furniture Render (FLUX.1 Schnell 12B)
+    // Route 1: 2-Stage Cloudflare Workers AI 3D Render
     if (url.pathname === "/ai/render-3d") {
       try {
         const body = (await request.json()) as AiRenderPayload;
-        const prompt = (body.prompt ?? "").trim().slice(0, 2000);
-        if (!prompt) {
+        let finalPrompt = (body.prompt ?? "").trim();
+
+        // Stage 1: Bilingual LLM Prompt Architect (translates Indonesian customNotes & resolves conflicts)
+        if (body.specsSummary || body.customNotes?.trim()) {
+          try {
+            const userMessage = [
+              body.customNotes?.trim()
+                ? `HIGHEST PRIORITY CLIENT CUSTOM INSTRUCTIONS (MUST FOLLOW EXACTLY & TRANSLATE TO ENGLISH):\n${body.customNotes.trim()}`
+                : "No extra custom notes.",
+              `\nBASE FURNITURE SPECIFICATIONS:\n${body.specsSummary || finalPrompt}`,
+              body.useReference && body.referenceImageBase64
+                ? "\nNote: Reference image 0 shows the baseline 3D geometric massing & viewing angle. Keep its proportion unless customNotes explicitly changes the shape."
+                : "",
+            ].join("\n");
+
+            const llmRes = (await env.AI.run("@cf/meta/llama-3.1-8b-instruct-fp8", {
+              messages: [
+                { role: "system", content: ARCHITECT_SYSTEM_PROMPT },
+                { role: "user", content: userMessage },
+              ],
+              max_tokens: 260,
+              temperature: 0.35,
+            })) as { response?: string };
+
+            if (llmRes?.response && llmRes.response.trim().length > 40) {
+              finalPrompt = llmRes.response.trim().replace(/^["']|["']$/g, "");
+            }
+          } catch (llmErr) {
+            console.error(
+              JSON.stringify({
+                level: "warn",
+                event: "prompt_architect_fallback",
+                message: llmErr instanceof Error ? llmErr.message : String(llmErr),
+              })
+            );
+          }
+        }
+
+        finalPrompt = finalPrompt.slice(0, 1950);
+        if (!finalPrompt) {
           return Response.json(
             { success: false, error: "Prompt is required" },
             { status: 400, headers: corsHeaders }
           );
         }
 
-        const steps = Math.min(8, Math.max(4, Number(body.steps) || 6));
+        // Stage 2A: FLUX.2 [dev] (supports multi-reference 3D block image + superior prompt following!)
+        try {
+          const form = new FormData();
+          form.append("prompt", finalPrompt);
+          form.append("width", "1024");
+          form.append("height", "768");
+          form.append("steps", "20");
+          if (body.useReference && body.referenceImageBase64) {
+            form.append("input_image_0", base64ToBlob(body.referenceImageBase64), "ref3d.jpg");
+          }
+
+          const dummyReq = new Request("http://dummy", { method: "POST", body: form });
+          const flux2Res = (await env.AI.run("@cf/black-forest-labs/flux-2-dev" as never, {
+            multipart: {
+              body: dummyReq.body,
+              contentType: dummyReq.headers.get("content-type") || "multipart/form-data",
+            },
+          } as never)) as { image?: string };
+
+          if (flux2Res?.image) {
+            console.log(JSON.stringify({ level: "info", event: "ai_render_3d", model: "flux-2-dev", usedRef: Boolean(body.useReference && body.referenceImageBase64) }));
+            return Response.json(
+              {
+                success: true,
+                model: "Cloudflare FLUX.2 [dev] + Llama Prompt AI",
+                compiledPrompt: finalPrompt,
+                imageDataUrl: `data:image/jpeg;base64,${flux2Res.image}`,
+              },
+              { headers: corsHeaders }
+            );
+          }
+        } catch (flux2Err) {
+          console.error(
+            JSON.stringify({
+              level: "warn",
+              event: "flux2_fallback_to_schnell",
+              message: flux2Err instanceof Error ? flux2Err.message : String(flux2Err),
+            })
+          );
+        }
+
+        // Stage 2B: Fallback to FLUX.1 Schnell (12B, 8 steps max fidelity)
+        const steps = Math.min(8, Math.max(4, Number(body.steps) || 8));
         const aiResult = (await env.AI.run("@cf/black-forest-labs/flux-1-schnell", {
-          prompt,
+          prompt: finalPrompt,
           steps,
         })) as { image?: string };
 
@@ -93,7 +200,8 @@ export default {
         return Response.json(
           {
             success: true,
-            model: "@cf/black-forest-labs/flux-1-schnell",
+            model: "Cloudflare FLUX.1 Schnell + Llama Prompt AI",
+            compiledPrompt: finalPrompt,
             imageDataUrl: `data:image/jpeg;base64,${aiResult.image}`,
           },
           { headers: corsHeaders }

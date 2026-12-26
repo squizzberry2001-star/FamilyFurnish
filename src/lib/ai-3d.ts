@@ -29,6 +29,71 @@ export interface Render3DRequest {
   style: string;
   cameraAngle: string;
   customNotes?: string;
+  referenceImageBase64?: string;
+  use3DReference?: boolean;
+}
+
+// Built-in Indonesian -> English furniture & interior vocabulary dictionary for deterministic fallback
+const ID_TO_EN_TERMS: Array<[RegExp, string]> = [
+  [/\bbentuk\s+l\b|\bl[\s-]?shape\b/gi, "L-shaped corner layout"],
+  [/\bbentuk\s+u\b|\bu[\s-]?shape\b/gi, "U-shaped wrap-around layout"],
+  [/\bkompor\s+tanam\b/gi, "built-in flush gas stove hob"],
+  [/\bkompor\b/gi, "stove cooktop"],
+  [/\bcooker\s*hood\b|\bpenghisap\s+asap\b/gi, "sleek range hood extractor"],
+  [/\bkulkas\b/gi, "modern refrigerator"],
+  [/\bmicrowave\b|\boven\s+tanam\b/gi, "built-in oven and microwave tower"],
+  [/\bwastafel\b|\bbak\s+cuci\s+piring\b|\bsink\b/gi, "undermount stainless steel kitchen sink with modern faucet"],
+  [/\bpintu\s+geser\b|\bsliding\b/gi, "sliding doors"],
+  [/\bpintu\s+kaca\b/gi, "aluminum-framed tinted glass doors"],
+  [/\bkaca\s+riben\b|\bkaca\s+fluted\b/gi, "tinted fluted ribbed glass panels"],
+  [/\bcermin\s+full\s*body\b|\bcermin\s+panjang\b/gi, "full-length framed mirror"],
+  [/\bcermin\b/gi, "mirror"],
+  [/\bkisi[\s-]?kisi\b/gi, "vertical fluted wooden wall slats"],
+  [/\bambalan\b|\brak\s+terbuka\b/gi, "open floating wooden shelves"],
+  [/\brak\s+sepatu\b/gi, "built-in shoe rack compartment"],
+  [/\brak\s+buku\b/gi, "bookshelf display"],
+  [/\blaci\b/gi, "drawers"],
+  [/\bmeja\s+island\b|\bisland\b/gi, "center kitchen island counter"],
+  [/\bmeja\s+rias\b/gi, "vanity dressing table with illuminated mirror"],
+  [/\bmarmer\s+putih\b/gi, "white Carrara veined marble"],
+  [/\bmarmer\s+hitam\b/gi, "black veined Nero Marquina marble"],
+  [/\bmarmer\b/gi, "polished natural marble"],
+  [/\bgranit\s+hitam\b/gi, "matte black Nero Assoluto granite countertop"],
+  [/\bgranit\b/gi, "natural granite stone countertop"],
+  [/\bputih\s+doff\b|\bputih\s+matte\b/gi, "matte off-white finish"],
+  [/\bhitam\s+doff\b|\bhitam\s+matte\b/gi, "matte charcoal black finish"],
+  [/\bkayu\s+jati\b/gi, "warm natural teak wood grain"],
+  [/\bkayu\s+oak\b/gi, "light natural oak wood grain"],
+  [/\bwalnut\b|\bcoklat\s+tua\b/gi, "rich dark walnut wood grain"],
+  [/\blampu\s+led\b|\bled\b/gi, "recessed 3000K warm-white LED strip lighting"],
+  [/\bjendela\s+besar\b/gi, "large floor-to-ceiling sunlit window"],
+  [/\bjendela\b/gi, "bright natural window"],
+  [/\btanaman\s+monstera\b/gi, "potted monstera indoor plant"],
+  [/\btanaman\s+gantung\b/gi, "trailing hanging indoor greenery"],
+  [/\btanaman\b/gi, "potted indoor plants"],
+  [/\blantai\s+parket\b|\blantai\s+kayu\b/gi, "warm oak parquet wooden floor"],
+  [/\blantai\s+keramik\b|\blantai\s+granit\b/gi, "large-format neutral porcelain tile floor"],
+  [/\bdi\s+sebelah\s+kanan\b|\bsebelah\s+kanan\b/gi, "on the right side"],
+  [/\bdi\s+sebelah\s+kiri\b|\bsebelah\s+kiri\b/gi, "on the left side"],
+  [/\bdi\s+tengah\b/gi, "in the center"],
+  [/\bdi\s+atas\b/gi, "above"],
+  [/\bdi\s+bawah\b/gi, "underneath"],
+  [/\bdi\s+dekat\b|\bdekat\b/gi, "next to"],
+  [/\bkasih\b|\btambahkan\b|\btambah\b|\bdengan\b/gi, "featuring"],
+  [/\bwarna\b/gi, "color"],
+  [/\bruang\s+tamu\b|\bliving\s+room\b/gi, "modern living room"],
+  [/\bkamar\s+tidur\b|\bkamar\b/gi, "cozy master bedroom"],
+  [/\bdapur\b/gi, "modern kitchen"],
+  [/\bmewah\b/gi, "luxury editorial"],
+  [/\bminimalis\b/gi, "clean minimalist"],
+];
+
+function translateIndonesianHints(text: string): string {
+  let out = text.trim();
+  for (const [pattern, replacement] of ID_TO_EN_TERMS) {
+    out = out.replace(pattern, replacement);
+  }
+  return out;
 }
 
 export function analyzeFurnitureEngineering(req: Render3DRequest): DesignAdvisoryItem[] {
@@ -110,53 +175,114 @@ export function analyzeFurnitureEngineering(req: Render3DRequest): DesignAdvisor
   return tips;
 }
 
+export function buildSpecsSummary(req: Render3DRequest): string {
+  const preset = FURNITURE_PRESETS.find((p) => p.type === req.furnitureType);
+  return [
+    `Furniture Type: ${preset?.label ?? req.name} ("${req.name}")`,
+    `Dimensions: Length ${req.lengthCm} cm × Height ${req.heightCm} cm × Depth ${req.depthCm} cm`,
+    `Material & Finish: ${req.materialName}, ${req.finishingName}, color tone ${req.colorTone} (${req.colorHex})`,
+    `Cabinetry details: ${req.doors} doors, ${req.drawers} drawers, ${req.shelves} open shelves`,
+    `Lighting & glass: ${req.includeLed ? "Warm 3000K recessed LED strips" : "No LED"}${req.includeMirror ? ", framed mirror / fluted glass accent" : ""}`,
+    req.addons.length > 0 ? `Special fitted addons: ${req.addons.join(", ")}` : "",
+    `Interior style: ${req.style}`,
+    `Camera angle: ${req.cameraAngle}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Deterministic prompt compiler with FRONT-LOADED customNotes (highest token weight!)
+ * Used directly when no LLM translator is available, or as baseline fallback.
+ */
 export function buildArchitecturalPrompt(req: Render3DRequest): string {
   const preset = FURNITURE_PRESETS.find((p) => p.type === req.furnitureType);
   const typeLabel = preset?.label ?? req.name;
 
-  const angleInstruction: Record<string, string> = {
-    "Perspektif 3/4 Ruangan":
-      "3/4 architectural interior perspective view inside a real stylish room, eye-level camera, 35mm architectural lens, natural depth of field",
-    "Tampak Depan Simetris":
-      "straight-on orthographic front elevation interior photograph, perfectly symmetrical architectural composition",
-    "Isometrik Studio 3D":
-      "clean 3D isometric studio product visualization on a minimalist warm light-grey studio plinth with soft studio global illumination, crisp edges, architectural model presentation",
-    "Close-up Detail Material":
-      "architectural close-up 3/4 shot highlighting joinery craftsmanship, wood grain texture, recessed handles, shadow gaps, and seamless edging",
+  const angleMap: Record<string, string> = {
+    "Perspektif 3/4 Ruangan": "3/4 interior architectural perspective, 35mm lens, natural depth of field",
+    "Tampak Depan Simetris": "straight-on symmetrical front elevation architectural photograph",
+    "Isometrik Studio 3D": "clean 3D isometric studio architectural model presentation on minimalist warm plinth",
+    "Close-up Detail Material": "architectural close-up 3/4 shot highlighting joinery, wood grain, and sleek hardware",
   };
 
-  const styleInstruction: Record<string, string> = {
-    "Japandi Minimalis":
-      "Japandi minimalist interior, warm limewash plaster walls, natural light oak parquet floor, soft morning sunlight casting gentle shadows, serene uncluttered atmosphere",
-    "Modern Luxury":
-      "modern luxury Indonesian residence interior, warm travertine stone floor, subtle brass/champagne accents, dramatic architectural cove lighting, magazine editorial photography",
-    "Scandinavian Hangat":
-      "bright warm Scandinavian home interior, airy daylight, soft neutral linen textiles, indoor olive plant, warm welcoming ambiance",
-    "Industrial Contemporary":
-      "contemporary industrial loft interior, refined microcement walls, matte black aluminum accents, warm tungsten accent lighting",
-    "Tropical Resort Wood":
-      "modern tropical villa interior, natural stone and warm teak wood tones, dappled tropical daylight through sheer curtains",
+  const styleMap: Record<string, string> = {
+    "Japandi Minimalis": "Japandi minimalist interior, warm limewash plaster walls, light oak floor, soft morning sunlight",
+    "Modern Luxury": "modern luxury interior, travertine stone floor, warm brass accents, architectural cove lighting",
+    "Scandinavian Hangat": "bright warm Scandinavian home interior, airy daylight, neutral linen textures",
+    "Industrial Contemporary": "contemporary industrial interior, smooth microcement walls, matte black accents, warm tungsten glow",
+    "Tropical Resort Wood": "modern tropical villa interior, natural stone, warm teak wood, dappled sunlight",
   };
+
+  const translatedCustom = req.customNotes?.trim()
+    ? translateIndonesianHints(req.customNotes)
+    : "";
+
+  // FRONT-LOAD user's customNotes right in sentence #1 so diffusion models prioritize it!
+  const opening = translatedCustom
+    ? `Ultra-photorealistic 3D architectural interior rendering of a custom-built ${typeLabel}, specifically designed with: ${translatedCustom}.`
+    : `Ultra-photorealistic 3D architectural interior rendering of a bespoke custom-made ${typeLabel} ("${req.name}").`;
 
   const parts = [
-    `Ultra-photorealistic 3D architectural interior rendering of a bespoke custom-made ${typeLabel} ("${req.name}").`,
-    `Exact custom dimensions and proportions: Length ${req.lengthCm} cm, Height ${req.heightCm} cm, Depth ${req.depthCm} cm (maintain accurate real-world scale relative to ceiling, floor, and nearby objects).`,
-    `Structure & materials: crafted from ${req.materialName} finished with ${req.finishingName} in ${req.colorTone} tone (${req.colorHex}).`,
-    `Cabinetry layout: ${req.doors > 0 ? `${req.doors} clean flush cabinet doors` : "handleless minimalist facade"}${req.drawers > 0 ? `, ${req.drawers} precision-aligned drawers` : ""}${req.shelves > 0 ? `, ${req.shelves} open display shelves with curated decor` : ""}.`,
-    req.includeLed
-      ? "Integrated recessed 3000K warm-white LED strip accent lighting softly illuminating shelves/countertop."
-      : "",
-    req.includeMirror
-      ? "Incorporates sleek framed mirror / tinted fluted glass door accents."
-      : "",
-    req.addons.length > 0 ? `Special fitted components: ${req.addons.join(", ")}.` : "",
-    `Interior styling: ${styleInstruction[req.style] ?? styleInstruction["Japandi Minimalis"]}.`,
-    `Camera & lighting: ${angleInstruction[req.cameraAngle] ?? angleInstruction["Perspektif 3/4 Ruangan"]}.`,
-    req.customNotes?.trim() ? `Additional client request: ${req.customNotes.trim()}.` : "",
-    "Rendered with Corona Renderer / V-Ray photorealism, physically based wood & matte finish shaders, crisp joinery lines, no text, no watermarks, no distorted geometry.",
+    opening,
+    `Proportional dimensions: ${req.lengthCm} cm wide × ${req.heightCm} cm tall × ${req.depthCm} cm deep.`,
+    `Crafted with ${req.materialName} and ${req.finishingName} in ${req.colorTone} tone, ${req.doors > 0 ? `${req.doors} flush doors` : "handleless minimalist facade"}${req.drawers > 0 ? `, ${req.drawers} drawers` : ""}${req.shelves > 0 ? `, ${req.shelves} open shelves` : ""}.`,
+    req.includeLed ? "Integrated warm 3000K recessed LED accent lighting." : "",
+    req.includeMirror ? "Includes sleek framed mirror or tinted fluted glass door panel." : "",
+    req.addons.length > 0 ? `Fitted with ${req.addons.join(", ")}.` : "",
+    `${styleMap[req.style] ?? styleMap["Japandi Minimalis"]}.`,
+    `${angleMap[req.cameraAngle] ?? angleMap["Perspektif 3/4 Ruangan"]}.`,
+    "Corona Renderer V-Ray 8K photorealism, crisp wood joinery, no text, no watermarks, no measurement labels.",
   ].filter(Boolean);
 
   return parts.join(" ");
+}
+
+function getGoogleEndpoint(apiKey: string, model: string, method: "generateContent" | "predict"): string {
+  // Google Cloud Vertex AI Express Mode keys start with "AQ."
+  if (apiKey.startsWith("AQ.")) {
+    return `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(
+      model
+    )}:${method}?key=${encodeURIComponent(apiKey)}`;
+  }
+  // Standard Google AI Studio Gemini keys ("AIza...")
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:${method}?key=${encodeURIComponent(apiKey)}`;
+}
+
+async function compilePromptWithGeminiLLM(apiKey: string, req: Render3DRequest): Promise<string | null> {
+  try {
+    const url = getGoogleEndpoint(apiKey, "gemini-2.5-flash", "generateContent");
+    const systemText =
+      "You are an expert architectural 3D interior prompt engineer. Combine the furniture dimensions/specs and the user's custom instructions (which may be in Indonesian) into ONE concise, vivid photorealistic English prompt (90–130 words). CRITICAL: Translate ALL Indonesian custom instructions accurately into English, place EVERY custom instruction FIRST with highest priority, resolve any contradictions in favor of the custom instructions, and output ONLY the final English prompt with zero quotes or markdown.";
+    const userText = [
+      req.customNotes?.trim()
+        ? `PRIORITY USER CUSTOM INSTRUCTIONS (MUST OBEY & TRANSLATE):\n${req.customNotes.trim()}`
+        : "No extra instructions.",
+      `\nBASE FURNITURE SPECS:\n${buildSpecsSummary(req)}`,
+    ].join("\n");
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: `${systemText}\n\n${userText}` }] }],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = data.candidates?.[0]?.content?.parts
+      ?.map((p) => p.text)
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    return text && text.length > 40 ? text.replace(/^["']|["']$/g, "") : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getActiveAiConfig(): Promise<{
@@ -186,7 +312,7 @@ export async function getActiveAiConfig(): Promise<{
   const activeProvider = hasGemini
     ? `Google Gemini (${geminiModel})`
     : hasCloudflareAI
-      ? "Cloudflare Workers AI (FLUX.1 Schnell 12B)"
+      ? "Cloudflare Workers AI (FLUX.2 + Llama Prompt AI)"
       : hasOpenAI
         ? "OpenAI (gpt-image-1)"
         : "3D Parametric Studio (Lokal)";
@@ -211,7 +337,8 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
   needsApiKey?: boolean;
   message?: string;
 }> {
-  const prompt = buildArchitecturalPrompt(req);
+  const fallbackPrompt = buildArchitecturalPrompt(req);
+  const specsSummary = buildSpecsSummary(req);
   const advisory = analyzeFurnitureEngineering(req);
   const diagnostics: string[] = [];
 
@@ -223,18 +350,35 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
     (await getStoredSettingValue("_gemini_image_model"))?.trim() ||
     "gemini-2.5-flash-image";
 
-  // 1. Tier 1: Google Gemini Image Generation API (Nano Banana / Imagen 3)
+  // 1. Tier 1: Google Gemini Image API (auto-supports AI Studio "AIza*" AND Vertex AI Express "AQ.*")
   if (geminiKey) {
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        geminiModel
-      )}:generateContent?key=${encodeURIComponent(geminiKey)}`;
+      // Stage 1: Bilingual LLM Prompt Architect translates Indonesian customNotes & resolves conflicts
+      const llmPrompt = (await compilePromptWithGeminiLLM(geminiKey, req)) || fallbackPrompt;
+      const url = getGoogleEndpoint(geminiKey, geminiModel, "generateContent");
+
+      const requestParts: Array<Record<string, unknown>> = [];
+      if (req.use3DReference && req.referenceImageBase64) {
+        const match = req.referenceImageBase64.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        if (match) {
+          requestParts.push({
+            inlineData: { mimeType: match[1], data: match[2] },
+          });
+          requestParts.push({
+            text: `Transform this 3D geometric block massing into an ultra-photorealistic architectural interior photograph while STRICTLY applying ALL instructions below (override block shape/color whenever requested in the instructions):\n\n${llmPrompt}`,
+          });
+        } else {
+          requestParts.push({ text: llmPrompt });
+        }
+      } else {
+        requestParts.push({ text: llmPrompt });
+      }
 
       const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
+          contents: [{ role: "user", parts: requestParts }],
           generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
         }),
       });
@@ -250,60 +394,66 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
             };
           }>;
         };
-
         const parts = data.candidates?.[0]?.content?.parts ?? [];
         for (const p of parts) {
           const inline =
             p.inlineData ??
-            (p.inline_data ? { mimeType: p.inline_data.mime_type, data: p.inline_data.data } : undefined);
+            (p.inline_data
+              ? { mimeType: p.inline_data.mime_type, data: p.inline_data.data }
+              : undefined);
           if (inline?.data) {
             return {
               success: true,
               engine: "gemini-ai",
-              modelUsed: geminiModel,
+              modelUsed: `Google ${geminiModel} + Prompt AI`,
               imageDataUrl: `data:${inline.mimeType || "image/png"};base64,${inline.data}`,
-              prompt,
+              prompt: llmPrompt,
+              advisory,
+            };
+          }
+        }
+      } else {
+        const errJson = (await res.json().catch(() => null)) as {
+          error?: { message?: string };
+        } | null;
+        const reason = errJson?.error?.message || `HTTP ${res.status}`;
+        diagnostics.push(`Google Gemini (${reason})`);
+      }
+
+      // Secondary fallback: Imagen 3 predict endpoint (only if auth didn't 401/403)
+      if (res.status !== 401 && res.status !== 403) {
+        const imagenUrl = getGoogleEndpoint(geminiKey, "imagen-3.0-generate-002", "predict");
+        const imagenRes = await fetch(imagenUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            instances: [{ prompt: llmPrompt }],
+            parameters: { sampleCount: 1, aspectRatio: "16:9" },
+          }),
+        });
+        if (imagenRes.ok) {
+          const imgData = (await imagenRes.json()) as {
+            predictions?: Array<{ bytesBase64Encoded?: string; mimeType?: string }>;
+          };
+          const pred = imgData.predictions?.[0];
+          if (pred?.bytesBase64Encoded) {
+            return {
+              success: true,
+              engine: "gemini-ai",
+              modelUsed: "Google Imagen 3 + Prompt AI",
+              imageDataUrl: `data:${pred.mimeType || "image/png"};base64,${pred.bytesBase64Encoded}`,
+              prompt: llmPrompt,
               advisory,
             };
           }
         }
       }
-
-      // Imagen 3 fallback on Gemini API
-      const imagenUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(
-        geminiKey
-      )}`;
-      const imagenRes = await fetch(imagenUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          instances: [{ prompt }],
-          parameters: { sampleCount: 1, aspectRatio: "16:9" },
-        }),
-      });
-      if (imagenRes.ok) {
-        const imgData = (await imagenRes.json()) as {
-          predictions?: Array<{ bytesBase64Encoded?: string; mimeType?: string }>;
-        };
-        const pred = imgData.predictions?.[0];
-        if (pred?.bytesBase64Encoded) {
-          return {
-            success: true,
-            engine: "gemini-ai",
-            modelUsed: "imagen-3.0-generate-002",
-            imageDataUrl: `data:${pred.mimeType || "image/png"};base64,${pred.bytesBase64Encoded}`,
-            prompt,
-            advisory,
-          };
-        }
-      }
-      diagnostics.push(`Gemini HTTP ${res.status}`);
     } catch (err) {
-      diagnostics.push(`Gemini: ${err instanceof Error ? err.message : "error"}`);
+      diagnostics.push(`Google Gemini: ${err instanceof Error ? err.message : "error"}`);
     }
   }
 
-  // 2. Tier 2: Cloudflare Workers AI — FLUX.1 Schnell (12B) via Deployed Cloudflare Worker
+  // 2. Tier 2: Cloudflare Workers AI 2-Stage Pipeline (Llama 3.1 Bilingual Translator + FLUX.2 [dev] / FLUX.1 Schnell)
   const workerUrl = process.env.CLOUDFLARE_D1_WORKER_URL?.trim();
   const workerSecret = process.env.CLOUDFLARE_WORKER_SECRET?.trim();
   if (workerUrl && workerSecret) {
@@ -315,7 +465,14 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
           Authorization: `Bearer ${workerSecret}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ prompt, steps: 6 }),
+        body: JSON.stringify({
+          prompt: fallbackPrompt,
+          specsSummary,
+          customNotes: req.customNotes ?? "",
+          referenceImageBase64: req.use3DReference ? req.referenceImageBase64 : undefined,
+          useReference: Boolean(req.use3DReference),
+          steps: 8,
+        }),
         cache: "no-store",
       });
       if (res.ok) {
@@ -323,15 +480,20 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
           success?: boolean;
           imageDataUrl?: string;
           model?: string;
+          compiledPrompt?: string;
         };
         if (data.success && data.imageDataUrl) {
           return {
             success: true,
             engine: "cloudflare-flux-ai",
-            modelUsed: data.model || "Cloudflare FLUX.1 Schnell",
+            modelUsed: data.model || "Cloudflare FLUX.2 + Llama Prompt AI",
             imageDataUrl: data.imageDataUrl,
-            prompt,
+            prompt: data.compiledPrompt || fallbackPrompt,
             advisory,
+            message:
+              diagnostics.length > 0
+                ? `Berhasil dirender via Cloudflare AI (catatan: ${diagnostics.join("; ")}).`
+                : undefined,
           };
         }
       }
@@ -341,11 +503,48 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
     }
   }
 
-  // 3. Tier 3: Cloudflare Workers AI Direct REST API (FLUX.1 Schnell 12B)
+  // 3. Tier 3: Cloudflare Workers AI Direct REST API (Llama 3.1 + FLUX.1 Schnell 8 steps)
   const cfAcc = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
   const cfTok = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (cfAcc && cfTok) {
     try {
+      let promptToUse = fallbackPrompt;
+      // Translate Indonesian customNotes via Llama 3.1 REST
+      try {
+        const llmRes = await fetch(
+          `https://api.cloudflare.com/client/v4/accounts/${cfAcc}/ai/run/@cf/meta/llama-3.1-8b-instruct-fp8`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${cfTok}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    "Translate all Indonesian custom furniture instructions into vivid English architectural interior terms, prioritize user custom instructions FIRST, resolve conflicts, and output ONE 110-word photorealistic English prompt only.",
+                },
+                {
+                  role: "user",
+                  content: `CUSTOM INSTRUCTIONS: ${req.customNotes || "none"}\nBASE SPECS:\n${specsSummary}`,
+                },
+              ],
+              max_tokens: 240,
+            }),
+          }
+        );
+        if (llmRes.ok) {
+          const llmJson = (await llmRes.json()) as { result?: { response?: string } };
+          if (llmJson.result?.response && llmJson.result.response.trim().length > 40) {
+            promptToUse = llmJson.result.response.trim();
+          }
+        }
+      } catch {
+        // continue with fallbackPrompt
+      }
+
       const res = await fetch(
         `https://api.cloudflare.com/client/v4/accounts/${cfAcc}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
         {
@@ -354,7 +553,7 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
             Authorization: `Bearer ${cfTok}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({ prompt: prompt.slice(0, 2000), steps: 6 }),
+          body: JSON.stringify({ prompt: promptToUse.slice(0, 1950), steps: 8 }),
           cache: "no-store",
         }
       );
@@ -364,9 +563,9 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
           return {
             success: true,
             engine: "cloudflare-flux-ai",
-            modelUsed: "@cf/black-forest-labs/flux-1-schnell",
+            modelUsed: "Cloudflare FLUX.1 Schnell + Llama Prompt AI",
             imageDataUrl: `data:image/jpeg;base64,${data.result.image}`,
-            prompt,
+            prompt: promptToUse,
             advisory,
           };
         }
@@ -389,7 +588,7 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
         },
         body: JSON.stringify({
           model: "gpt-image-1",
-          prompt,
+          prompt: fallbackPrompt,
           size: "1536x1024",
           quality: "medium",
         }),
@@ -400,9 +599,9 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
           return {
             success: true,
             engine: "openai-ai",
-            modelUsed: "gpt-image-1",
+            modelUsed: "OpenAI gpt-image-1",
             imageDataUrl: `data:image/png;base64,${data.data[0].b64_json}`,
-            prompt,
+            prompt: fallbackPrompt,
             advisory,
           };
         }
@@ -412,16 +611,16 @@ export async function generatePhotorealistic3DRender(req: Render3DRequest): Prom
     }
   }
 
-  // 5. Tier 5: Instant Built-in 3D Parametric Studio HD Renderer
+  // 5. Tier 5: Local Parametric Studio Fallback with explicit diagnostic
   return {
     success: true,
     engine: "3d-parametric-studio",
     needsApiKey: true,
-    prompt,
+    prompt: fallbackPrompt,
     advisory,
     message:
       diagnostics.length > 0
-        ? `Provider cloud belum dapat dijangkau (${diagnostics.join("; ")}). Menampilkan render HD dari 3D Parametric Studio lokal.`
-        : "Saat ini menggunakan 3D Parametric Studio HD (offline). Saat dideploy ke Vercel dengan Cloudflare Worker, mesin AI FLUX.1 Schnell (12B) otomatis aktif gratis — atau isi GEMINI_API_KEY di Pengaturan untuk tes langsung di lokal.",
+        ? `Render Cloud AI gagal (${diagnostics.join(" | ")}). Menampilkan 3D Parametric Studio lokal — instruksi tambahan teks hanya dirender penuh saat provider Cloud AI (Google AI Studio / Cloudflare Workers AI) aktif.`
+        : "Saat ini menggunakan 3D Parametric Studio lokal (offline) sehingga instruksi tambahan teks belum dirender menjadi foto ruangan. Aktifkan Cloudflare Worker di Vercel atau masukkan Google AI Studio API Key (AIza...) aktif di Pengaturan.",
   };
 }

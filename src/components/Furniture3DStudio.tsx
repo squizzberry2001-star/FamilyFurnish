@@ -767,6 +767,8 @@ export function Furniture3DStudio(props: Furniture3DProps) {
   const [style, setStyle] = useState(INTERIOR_STYLES[0].id);
   const [cameraAngle, setCameraAngle] = useState(CAMERA_ANGLES[0]);
   const [customNotes, setCustomNotes] = useState("");
+  const [use3DReference, setUse3DReference] = useState(false);
+  const [showCompiledPrompt, setShowCompiledPrompt] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [aiImage, setAiImage] = useState<string | null>(null);
   const [aiEngine, setAiEngine] = useState<string>("");
@@ -873,7 +875,7 @@ export function Furniture3DStudio(props: Furniture3DProps) {
     dragRef.current.active = false;
   };
 
-  // Export HD 3D Studio PNG
+  // Export HD 3D Studio PNG (with architectural spec footer)
   const renderHighResSnapshot = useCallback((): string => {
     const off = document.createElement("canvas");
     off.width = 1440;
@@ -884,6 +886,18 @@ export function Furniture3DStudio(props: Furniture3DProps) {
     }
     return off.toDataURL("image/jpeg", 0.9);
   }, [props, yaw, pitch, lighting, showDimensions]);
+
+  // Clean 512x320 label-free 3D massing reference image for multimodal AI (FLUX.2 / Gemini Image)
+  const renderClean3DReference = useCallback((): string => {
+    const off = document.createElement("canvas");
+    off.width = 512;
+    off.height = 320;
+    const ctx = off.getContext("2d");
+    if (ctx) {
+      drawFurnitureScene(ctx, 512, 320, props, yaw, pitch, "studio", false, false);
+    }
+    return off.toDataURL("image/jpeg", 0.85);
+  }, [props, yaw, pitch]);
 
   const handleDownloadCurrent = () => {
     const dataUrl = viewMode === "ai" && aiImage ? aiImage : renderHighResSnapshot();
@@ -900,6 +914,7 @@ export function Furniture3DStudio(props: Furniture3DProps) {
     setNeedsApiKey(false);
     setSavedNotice("");
     try {
+      const refBase64 = use3DReference ? renderClean3DReference() : undefined;
       const res = await fetch("/api/ai/render-3d", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -922,6 +937,8 @@ export function Furniture3DStudio(props: Furniture3DProps) {
           style,
           cameraAngle,
           customNotes,
+          referenceImageBase64: refBase64,
+          use3DReference,
         }),
       });
       const data = await res.json();
@@ -935,10 +952,9 @@ export function Furniture3DStudio(props: Furniture3DProps) {
         setAiEngine(data.modelUsed || data.engine || "AI 3D");
         setViewMode("ai");
       } else {
-        // Fallback: generate HD Studio snapshot so user still gets a crisp visual & prompt immediately!
         const snap = renderHighResSnapshot();
         setAiImage(snap);
-        setAiEngine("3D Parametric Studio HD");
+        setAiEngine("3D Parametric Studio (Offline)");
         setViewMode("ai");
       }
     } catch {
@@ -1210,17 +1226,49 @@ export function Furniture3DStudio(props: Furniture3DProps) {
           </div>
         </div>
 
-        <div>
-          <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#685F57] mb-1">
-            Instruksi Tambahan AI (Opsional)
-          </label>
-          <input
-            type="text"
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="block text-[11px] font-semibold uppercase tracking-wider text-[#685F57]">
+              Instruksi Tambahan AI (Prioritas Utama — Bahasa Indonesia / Inggris)
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#5E544C] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={use3DReference}
+                onChange={(e) => setUse3DReference(e.target.checked)}
+                className="accent-[#9A5B32] rounded"
+              />
+              <span>Kunci Blok 3D</span>
+            </label>
+          </div>
+          <textarea
+            rows={2}
             value={customNotes}
             onChange={(e) => setCustomNotes(e.target.value)}
-            placeholder="Contoh: dekat jendela besar, lantai parket kayu, tambah vas keramik…"
+            placeholder="Contoh: buat bentuk huruf L, warna putih doff kombinasi kayu oak, tambah kompor tanam di kiri, sink di kanan dekat jendela besar & tanaman monstera…"
             className="w-full px-3 py-2 rounded-xl border border-[#DDD4C7] bg-[#FAF9F7] text-xs text-[#1E1916] focus:outline-none focus:border-[#9A5B32]"
           />
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              "bentuk huruf L",
+              "pintu kaca fluted dengan LED",
+              "kompor tanam di kiri & sink di kanan",
+              "dekat jendela besar & tanaman monstera",
+            ].map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() =>
+                  setCustomNotes((prev) =>
+                    prev.trim() ? `${prev.trim()}, ${chip}` : chip
+                  )
+                }
+                className="px-2 py-0.5 rounded-lg bg-[#F3EDE5] hover:bg-[#E7DDD0] text-[10px] font-semibold text-[#5E544C] transition cursor-pointer"
+              >
+                + {chip}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Action Buttons */}
@@ -1263,6 +1311,37 @@ export function Furniture3DStudio(props: Furniture3DProps) {
           <div className="px-3.5 py-2.5 rounded-xl bg-[#E9F4F0] border border-[#B8DEC9] text-[#224B3E] text-xs font-medium flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
             <span>{savedNotice}</span>
+          </div>
+        )}
+
+        {aiPrompt && (
+          <div className="rounded-xl border border-[#E6DFD4] bg-[#FAF8F4] px-3.5 py-2.5 text-[11px] text-[#5E544C]">
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowCompiledPrompt((s) => !s)}
+                className="font-semibold text-[#1E1916] hover:text-[#9A5B32] cursor-pointer text-left"
+              >
+                {showCompiledPrompt ? "▼ Sembunyikan" : "▶ Lihat"} Prompt AI Terjemahan (EN) yang Dipakai
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(aiPrompt);
+                  setCopiedPrompt(true);
+                  setTimeout(() => setCopiedPrompt(false), 2000);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-[#DDD4C7] font-semibold cursor-pointer shrink-0"
+              >
+                <Copy className="w-3 h-3" />
+                {copiedPrompt ? "Tersalin!" : "Salin"}
+              </button>
+            </div>
+            {showCompiledPrompt && (
+              <p className="mt-2 font-mono text-[10px] leading-relaxed text-[#4C443D] break-words">
+                {aiPrompt}
+              </p>
+            )}
           </div>
         )}
 

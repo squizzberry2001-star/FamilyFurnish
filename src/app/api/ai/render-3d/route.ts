@@ -9,6 +9,8 @@ import {
 } from "@/lib/ai-3d";
 import { deleteRender, listRenders, saveRender } from "@/lib/db/repository";
 
+export const maxDuration = 60;
+
 export async function GET(req: Request) {
   if (!(await isAuthenticated())) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
