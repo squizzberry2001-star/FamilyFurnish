@@ -35,8 +35,8 @@ export interface Render3DRequest {
 
 // Built-in Indonesian -> English furniture & interior vocabulary dictionary for deterministic fallback
 const ID_TO_EN_TERMS: Array<[RegExp, string]> = [
-  [/\bbentuk\s+l\b|\bl[\s-]?shape\b/gi, "L-shaped corner layout"],
-  [/\bbentuk\s+u\b|\bu[\s-]?shape\b/gi, "U-shaped wrap-around layout"],
+  [/\bbentuk\s+(?:huruf\s+)?l\b|\bl[\s-]?shape\b/gi, "L-shaped corner layout"],
+  [/\bbentuk\s+(?:huruf\s+)?u\b|\bu[\s-]?shape\b/gi, "U-shaped wrap-around layout"],
   [/\bkompor\s+tanam\b/gi, "built-in flush gas stove hob"],
   [/\bkompor\b/gi, "stove cooktop"],
   [/\bcooker\s*hood\b|\bpenghisap\s+asap\b/gi, "sleek range hood extractor"],
@@ -79,8 +79,10 @@ const ID_TO_EN_TERMS: Array<[RegExp, string]> = [
   [/\bdi\s+atas\b/gi, "above"],
   [/\bdi\s+bawah\b/gi, "underneath"],
   [/\bdi\s+dekat\b|\bdekat\b/gi, "next to"],
+  [/\bkombinasi\b/gi, "combined with"],
   [/\bkasih\b|\btambahkan\b|\btambah\b|\bdengan\b/gi, "featuring"],
-  [/\bwarna\b/gi, "color"],
+  [/\bdan\b/gi, "and"],
+  [/\bwarna\b/gi, "in"],
   [/\bruang\s+tamu\b|\bliving\s+room\b/gi, "modern living room"],
   [/\bkamar\s+tidur\b|\bkamar\b/gi, "cozy master bedroom"],
   [/\bdapur\b/gi, "modern kitchen"],
