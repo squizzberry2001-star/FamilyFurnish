@@ -1,0 +1,23 @@
+# Cloudflare Worker + D1 + Workers AI (FLUX.1 Schnell) untuk FamilyFurnish Studio
+name = "familyfurnish-d1-proxy"
+main = "worker.ts"
+compatibility_date = "2026-12-01"
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "family-furnish"
+database_id = "ea3c0586-af7c-4490-b8e2-9bb82f100ea5"
